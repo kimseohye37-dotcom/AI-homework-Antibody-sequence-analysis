@@ -1,116 +1,53 @@
-# Antibody Sequence Similarity Analysis and Clustering Tool
+# Antibody Sequence Analysis and Clustering Tool
 
-The project provides a Streamlit application that connects DNA translation,
-motif-delimited antibody extraction, local ANARCII IMGT numbering, and protein
-sequence similarity analysis. The included sequence examples are synthetic
-software test data.
+Multi-FASTA 형식의 항체 DNA 서열을 입력하면 DNA 번역, 항체 가변영역 추출, IMGT 기반 CDR annotation 및 서열 유사도 분석과 군집화를 자동으로 수행하는 프로그램임. 여러 항체 서열을 효율적으로 비교하고 각 군집의 대표 서열을 확인할 수 있도록 개발함.
 
-## Run the application
+## 실행 방법
 
-Install the dependencies and start the local interface from the project root:
+1. GitHub 저장소를 Clone하거나 ZIP 파일로 다운로드함.
+2. 프로젝트 폴더에서 터미널(PowerShell 또는 명령 프롬프트)을 실행함.
+3. 다음 명령어로 필요한 패키지를 설치함.
+   ```
+   python -m pip install -r requirements.txt
+   ```
+4. 다음 명령어로 프로그램을 실행함.
+   ```
+   python -m streamlit run app.py
+   ```
+5. 터미널에 표시되는 주소를 웹 브라우저에서 열어 프로그램을 사용함.
+6. Multi-FASTA 파일을 업로드하고 항체 서열의 시작 및 종료 기준 motif를 입력한 후 분석을 실행함.
 
-```bash
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
-```
+## 필요한 것
 
-Enter the amino-acid motif immediately before the antibody region and the motif
-at the end of that region. The start boundary is excluded and the end boundary
-is included. Both motifs must occur in the same unique translated reading-frame
-candidate. A 90% identity threshold is used for clustering and shown in the
-results. The interface displays per-record outcomes, extracted sequences,
-identity matrix, clusters, medoids, plots, and downloads.
+- Python 실행 환경
+- `requirements.txt`에 명시된 필수 Python 패키지
+- Multi-FASTA 형식의 항체 DNA 서열 파일
 
-Start-motif matching first searches for an exact paired candidate. If none is
-found, it allows up to one amino-acid mismatch by default; this limit is
-configurable through `max_start_mismatches` in the translation and pipeline
-APIs. Similar matches are labeled separately and multiple candidates are
-reported as ambiguous rather than selected automatically.
+## 시험해 보기
 
-The program writes `translated_all.fasta`, `antibody_only.fasta`,
-`antibody_analysis.xlsx`, `clustering_results.zip`, `processing_report.csv`,
-`analysis_status.csv`, similarity and cluster CSVs, and PNG plots to a
-temporary per-run folder. The four requested outputs are separate downloads.
-The workbook's `Antibody_Annotation` sheet preserves the agreed ten columns;
-CDR1, CDR2, and CDR3 are collected from IMGT-numbered positions. The separate
-`Annotation_Status` sheet records numbering, chain classification, score,
-region sequences, ambiguity, and per-record failure details. Cluster
-assignments, medoid representatives, matrix, plots, and representative FASTA
-are kept in `clustering_results.zip`.
+`examples/` 폴더에 포함된 합성 FASTA 파일을 이용하여 프로그램을 실행할 수 있음.
 
-## Pairwise identity definition
+| 입력 파일 | 기대 결과 |
+| --- | --- |
+| `synthetic_VHH_20_full_reads.fasta` | DNA 번역, 항체 서열 추출 및 유사도 분석 결과 생성 |
+| `synthetic_scFv_test.fasta` | 합성 scFv 서열의 번역 및 항체 영역 추출 |
+| `synthetic_edge_cases.fasta` | 다양한 예외 상황에 대한 서열 처리 결과 확인 |
 
-Each pair is aligned globally with Biopython `PairwiseAligner` using BLOSUM62,
-gap-open score `-10.0`, and gap-extension score `-0.5`. Identity is:
+분석 후 다음 파일을 다운로드할 수 있음.
 
-```text
-100 * (number of alignment columns containing the same residue)
-    / (total number of alignment columns)
-```
+- `translated_all.fasta`: 선택된 reading frame의 전체 번역 서열
+- `antibody_only.fasta`: 입력한 경계 기준에 따라 추출한 항체 서열
+- `antibody_analysis.xlsx`: 항체 서열 및 annotation 결과를 정리한 Excel 파일
+- `clustering_results.zip`: Pairwise sequence identity, 군집 배정, Medoid 대표 서열 및 시각화 결과
 
-All columns count in the denominator, including columns containing a gap,
-including terminal gaps. Ambiguous amino-acid symbols are retained and only
-identical symbols count as matches. Invalid symbols and stop codons fail the
-affected record; the record is reported in `cluster_assignments.csv` and
-excluded from comparisons. If FASTA IDs are duplicated, the original ID is
-preserved in the result CSV and a record-index suffix makes matrix labels unique.
+※ 실제 사용 시 시작 및 종료 motif는 입력하는 FASTA 데이터의 서열 구조에 맞게 지정해야 함.
 
-## Clustering and representatives
+## 수업 키워드
 
-The CSV matrices and cluster summaries report identity as a percentage. In the
-returned Python `similarity_matrix`, identity is a fraction from 0 to 1. The
-identity matrix is converted to distances by `1 - identity_fraction`.
-SciPy complete-linkage hierarchical clustering is cut at distance
-`1 - threshold`, where `threshold` is an identity fraction from 0 to 1. The
-representative is the clone with the highest average identity to other members
-of its cluster. Tied medoids are all reported; a singleton is its own medoid.
+- **Dispersion:** 전문적인 항체 서열 분석 기능을 개별 연구자의 컴퓨터 환경에서 활용할 수 있도록 구현하여 분석 도구에 대한 접근성을 확대함.
+- **Democratization:** 복잡한 생물정보학 분석 과정을 웹 기반 인터페이스로 제공하여 전문적인 프로그래밍 지식이 없는 연구자도 항체 서열 분석을 수행할 수 있도록 함.
+- **Automation:** DNA 번역, 항체 가변영역 추출, CDR annotation, 서열 유사도 계산 및 Clustering까지의 분석 과정을 자동화하여 반복적인 수작업을 줄임.
 
-## Run the similarity analysis
+---
 
-Install dependencies:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-Call the Python API with a protein FASTA path and a threshold. For example:
-
-```python
-from src.sequence_similarity import analyze_sequence_similarity
-
-result = analyze_sequence_similarity(
-    "examples/synthetic_ground_truth.fasta",
-    output_dir="output/similarity",
-    threshold=0.90,
-)
-print(result.output_paths)
-```
-
-The module writes:
-
-- `pairwise_similarity_matrix.csv`
-- `cluster_assignments.csv`
-- `representative_clones.csv`
-- `similarity_heatmap.png`
-- `clustering_dendrogram.png`
-
-This similarity module is also callable independently of the Streamlit
-interface. Local IMGT numbering is performed by ANARCII for extracted antibody
-sequences in the end-to-end pipeline. VH/VL splitting and CDR-specific
-similarity are not implemented.
-
-## Tests
-
-Running the tests is optional for users who only want to use the application.
-Developers and evaluators can install the project and test dependencies, then
-run the full suite to verify the implementation:
-
-```bash
-python -m pip install -r requirements.txt
-python -m pytest -q
-```
-
-`tests/test_sequence_similarity.py` uses synthetic sequences for identical,
-high-identity, low-identity, different-length, insertion/deletion, singleton,
-duplicate-ID, medoid-tie, and output-file cases. No laboratory sequences are
-used.
+작성자: 2026010170 김서혜
