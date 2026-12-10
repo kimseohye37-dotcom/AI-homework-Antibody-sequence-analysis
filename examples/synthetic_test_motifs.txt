@@ -1,0 +1,3 @@
+start_motif=KQW
+end_motif=HSHHSH
+The start motif is included; the end motif begins the C-terminal tag and is excluded.
