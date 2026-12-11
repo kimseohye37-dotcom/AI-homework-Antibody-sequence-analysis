@@ -2,11 +2,11 @@
 
 All sequences here were generated artificially for software testing. No real laboratory FASTA, antibody sequence, or laboratory construct was accessed, copied, reused, or used as a source. These are not experimental sequences and are not intended to encode or validate a functional antibody.
 
-## Dataset A: `synthetic_scFv_test.fasta`
+## Dataset A: `../tests/fixtures/synthetic_scFv_test.fasta`
 
-Contains 15 synthetic amino-acid constructs that were generated first and then reverse-translated using a fixed standard-code codon table. Each follows an approximate scFv-like order: artificial N-terminal prefix; VL-like domain with framework-like spans and variable CDR-like loops; glycine/serine-rich linker; VH-like domain with framework-like spans and variable CDR-like loops; synthetic His-rich and FLAG-like C-terminal tags. The framework-like spans are artificial and not copied from antibody databases or lab data. CDR-like loops differ among clones. The common start motif `KQW` is at the beginning of the VL-like region; the common end motif `HSHHSH` begins the C-terminal tag. The 15 DNA records cycle through forward frames +1, +2, and +3. `synthetic_ground_truth.fasta` contains the intended full amino-acid sequence for each record, including prefix and tags.
+Contains 15 synthetic amino-acid constructs that were generated first and then reverse-translated using a fixed standard-code codon table. Each follows an approximate scFv-like order: artificial N-terminal prefix; VL-like domain with framework-like spans and variable CDR-like loops; glycine/serine-rich linker; VH-like domain with framework-like spans and variable CDR-like loops; synthetic His-rich and FLAG-like C-terminal tags. The framework-like spans are artificial and not copied from antibody databases or lab data. CDR-like loops differ among clones. The common start motif `KQW` is at the beginning of the VL-like region; the common end motif `HSHHSH` begins the C-terminal tag. The 15 DNA records cycle through forward frames +1, +2, and +3. `../tests/fixtures/synthetic_ground_truth.fasta` contains the intended full amino-acid sequence for each record, including prefix and tags.
 
-## Dataset B: `synthetic_edge_cases.fasta`
+## Dataset B: `../tests/fixtures/synthetic_edge_cases.fasta`
 
 All records use the same motifs unless stated otherwise:
 
@@ -22,4 +22,4 @@ All records use the same motifs unless stated otherwise:
 
 ## Motifs
 
-`synthetic_test_motifs.txt` gives the common start motif `KQW` and end motif `HSHHSH`. The start is included in antibody extraction; the end is excluded. The end marker is followed by an artificial FLAG-like tail. Dataset A is expected to produce one unique forward-frame translation per record. Dataset B is for checking statuses, warnings, and continued processing; use the descriptions above as expected outcomes.
+`../tests/fixtures/synthetic_test_motifs.txt` gives the common start motif `KQW` and end motif `HSHHSH`. The start is included in antibody extraction; the end is excluded. The end marker is followed by an artificial FLAG-like tail. Dataset A is expected to produce one unique forward-frame translation per record. Dataset B is for checking statuses, warnings, and continued processing; use the descriptions above as expected outcomes.

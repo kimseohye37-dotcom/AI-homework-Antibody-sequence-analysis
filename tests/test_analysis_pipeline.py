@@ -94,7 +94,7 @@ class AnalysisPipelineTests(unittest.TestCase):
                 self.assertTrue(Path(path).is_file(), path)
             with ZipFile(BytesIO(create_result_archive(result))) as archive:
                 names = set(archive.namelist())
-            self.assertIn("antibody_only.fasta", names)
+            self.assertIn(Path(result.output_paths["antibody_fasta"]).name, names)
             self.assertIn("similarity/pairwise_similarity_matrix.csv", names)
             self.assertIn("similarity/clustering_dendrogram.png", names)
 
@@ -118,7 +118,7 @@ class AnalysisPipelineTests(unittest.TestCase):
 
     def test_full_vhh_reads_are_translated_through_tag_stop_without_changing_extraction(self):
         project_root = Path(__file__).resolve().parents[1]
-        source = project_root / "examples" / "synthetic_VHH_20_full_reads.fasta"
+        source = project_root / "tests" / "fixtures" / "synthetic_VHH_20_full_reads.fasta"
         with tempfile.TemporaryDirectory() as directory:
             result = analyze_dna_fasta(
                 source,
