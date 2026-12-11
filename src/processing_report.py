@@ -17,7 +17,11 @@ REPORT_COLUMNS = [
     "strand",
     "translation_status",
     "translation_warnings",
+    "translation_failure_reason",
+    "translation_diagnostics",
     "antibody_extraction_status",
+    "antibody_extraction_failure_reason",
+    "antibody_extraction_diagnostics",
     "input_start_motif",
     "detected_start_motif",
     "start_mismatch_count",
@@ -88,7 +92,15 @@ def build_processing_report_rows(
                 "strand": translation.strand,
                 "translation_status": translation.status,
                 "translation_warnings": "; ".join(translation.warnings),
+                "translation_failure_reason": "; ".join(translation.failure_reasons),
+                "translation_diagnostics": "; ".join(translation.diagnostics),
                 "antibody_extraction_status": extraction.status if extraction else "not_run",
+                "antibody_extraction_failure_reason": (
+                    "; ".join(extraction.failure_reasons) if extraction else ""
+                ),
+                "antibody_extraction_diagnostics": (
+                    "; ".join(extraction.diagnostics) if extraction else ""
+                ),
                 "input_start_motif": (
                     extraction.input_start_motif if extraction else None
                 ) or translation.input_start_motif,

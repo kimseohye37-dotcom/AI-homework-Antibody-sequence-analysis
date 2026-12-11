@@ -5,7 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from src.fr1_detection import detect_fr1_start
-from src.sequence_translation import TranslationResult
+from src.sequence_translation import (
+    END_MOTIF_NOT_FOUND,
+    MULTIPLE_EXTRACTION_CANDIDATES,
+    NO_VALID_READING_FRAME,
+    PREMATURE_STOP_CODON,
+    START_MOTIF_NOT_FOUND,
+    TranslationResult,
+)
 
 
 _AA_MOTIF = frozenset("ACDEFGHIKLMNPQRSTVWYBXZJUO*")
@@ -29,6 +36,8 @@ class AntibodyExtractionResult:
     strand: str | None = None
     translation_status: str | None = None
     translation_warnings: list[str] = field(default_factory=list)
+    failure_reasons: list[str] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
     detected_start_pattern: str | None = None
     detected_domain_type: str | None = None
     detected_start_position: int | None = None
@@ -116,6 +125,8 @@ def extract_antibody_region(
             result.error_details.append(
                 "Cannot extract antibody region because translation did not succeed."
             )
+            result.failure_reasons.extend(full_protein.failure_reasons)
+            result.diagnostics.extend(full_protein.diagnostics)
             return result
         protein = full_protein.selected_frame_sequence or full_protein.translated_sequence
         if full_protein.matched_start_motif:
@@ -142,14 +153,22 @@ def extract_antibody_region(
         result.validation_status = detection.validation_status
         if detection.detection_status == "not_found":
             result.error_details.extend(detection.error_details)
+            result.failure_reasons.append(START_MOTIF_NOT_FOUND)
+            if not _occurrences(protein_upper, tag):
+                result.failure_reasons.append(END_MOTIF_NOT_FOUND)
             return result
         if detection.detection_status == "ambiguous":
             result.status = "ambiguous"
             result.error_details.extend(detection.error_details)
+            if detection.candidate_count > 1:
+                result.failure_reasons.append(MULTIPLE_EXTRACTION_CANDIDATES)
+            else:
+                result.failure_reasons.append(NO_VALID_READING_FRAME)
             return result
         if detection.validation_status != "validated_candidate":
             result.status = "needs_user_confirmation"
             result.error_details.extend(detection.error_details)
+            result.failure_reasons.append(NO_VALID_READING_FRAME)
             return result
         # A fully validated candidate has exactly one start pattern.
         start = detection.candidates[0].patterns[0]
@@ -180,7 +199,15 @@ def extract_antibody_region(
             result.error_details.append(
                 "Ambiguous translated residue(s) may affect antibody or tag motif matching."
             )
+            result.failure_reasons.append(NO_VALID_READING_FRAME)
+            result.diagnostics.append(
+                "Ambiguous translated residue(s) prevented confirmation of a boundary motif."
+            )
         else:
+            if not starts:
+                result.failure_reasons.append(START_MOTIF_NOT_FOUND)
+            if not tags:
+                result.failure_reasons.append(END_MOTIF_NOT_FOUND)
             result.error_details.append(
                 "Antibody start motif or C-terminal tag start motif was not found."
             )
@@ -188,6 +215,7 @@ def extract_antibody_region(
 
     if len(starts) != 1 or len(tags) != 1:
         result.status = "ambiguous"
+        result.failure_reasons.append(MULTIPLE_EXTRACTION_CANDIDATES)
         result.error_details.append(
             "Repeated motif occurrences create multiple possible antibody extraction regions."
         )
@@ -195,6 +223,7 @@ def extract_antibody_region(
 
     start_index, tag_index = starts[0], tags[0]
     if start_index >= tag_index or start_index + len(start) > tag_index:
+        result.failure_reasons.append(NO_VALID_READING_FRAME)
         result.error_details.append(
             "Antibody start motif must occur before and not overlap the C-terminal tag motif."
         )
@@ -204,6 +233,11 @@ def extract_antibody_region(
     extracted_end = tag_index + len(tag) if include_tag_motif else tag_index
     extracted = protein[extracted_start:extracted_end]
     if "*" in extracted:
+        result.failure_reasons.append(PREMATURE_STOP_CODON)
+        stop_position = extracted_start + extracted.index("*") + 1
+        result.diagnostics.append(
+            f"{PREMATURE_STOP_CODON} at translated position {stop_position} between the selected boundaries."
+        )
         result.error_details.append(
             "An internal stop codon occurs within the antibody region."
         )

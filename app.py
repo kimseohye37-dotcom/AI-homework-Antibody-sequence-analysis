@@ -59,6 +59,7 @@ if run:
                 end_motif,
                 output_dir,
                 threshold=DEFAULT_IDENTITY_THRESHOLD,
+                input_filename=uploaded.name,
             )
         st.session_state["analysis_result"] = result
         st.session_state["analysis_output_dir"] = str(output_dir)
@@ -112,10 +113,12 @@ if isinstance(result, PipelineResult) and output_dir_text:
     )
 
     extraction_by_index = {item.record_index: item for item in result.extractions}
+    annotation_by_index = {item.record_index: item for item in result.annotations}
     st.subheader("Extracted Antibody Sequences and Record Status")
     sequence_rows = []
     for translation in result.translations:
         extraction = extraction_by_index[translation.record_index]
+        annotation = annotation_by_index[translation.record_index]
         sequence_rows.append({
             "record_id": translation.record_id,
             "record_index": translation.record_index,
@@ -131,9 +134,15 @@ if isinstance(result, PipelineResult) and output_dir_text:
             "start_match_type": translation.start_match_type or extraction.start_match_type or "",
             "end_motif_position": extraction.tag_start_position or "",
             "translation_status": translation.status,
+            "translation_failure_reason": "; ".join(translation.failure_reasons),
+            "translation_diagnostics": "; ".join(translation.diagnostics),
             "extraction_status": extraction.status,
+            "extraction_failure_reason": "; ".join(extraction.failure_reasons),
+            "extraction_diagnostics": "; ".join(extraction.diagnostics),
+            "IMGT_annotation_status": annotation.status,
+            "IMGT_annotation_failure_reason": annotation.error,
             "antibody_sequence": extraction.antibody_sequence or "",
-            "reason": "; ".join(dict.fromkeys([*translation.error_details, *extraction.error_details])),
+            "technical_details": "; ".join(dict.fromkeys([*translation.error_details, *extraction.error_details])),
             "candidate_details": "; ".join(
                 f"{item.get('reading_frame')}: {item.get('actual_start_motif')} "
                 f"({item.get('mismatch_count')} mismatch; end {item.get('end_position')})"
@@ -141,6 +150,22 @@ if isinstance(result, PipelineResult) and output_dir_text:
             ),
         })
     st.dataframe(pd.DataFrame(sequence_rows), width="stretch", hide_index=True)
+    failed_rows = [
+        row for row in sequence_rows
+        if row["extraction_status"] != "success"
+    ]
+    if failed_rows:
+        st.subheader("Extraction Failures and Diagnostics")
+        st.dataframe(
+            pd.DataFrame(failed_rows)[[
+                "record_id", "extraction_failure_reason", "input_start_motif",
+                "detected_start_motif", "end_motif_position", "candidate_details",
+                "extraction_diagnostics", "IMGT_annotation_status",
+                "IMGT_annotation_failure_reason",
+            ]],
+            width="stretch",
+            hide_index=True,
+        )
 
     if result.similarity is not None:
         st.subheader("Pairwise Sequence Identity")

@@ -118,7 +118,7 @@ class TranslationTests(unittest.TestCase):
         result = translate_fasta(fasta(sequence), START, END)[0]
         self.assertEqual(result.status, "success")
         self.assertTrue(result.translated_sequence.endswith("*"))
-        self.assertTrue(any("possible internal stop" in warning for warning in result.warnings))
+        self.assertTrue(any("Premature stop codon" in warning for warning in result.warnings))
 
     def test_incomplete_trailing_nucleotides_are_ignored_and_warned(self):
         result = translate_fasta(fasta(CODING_DNA + "A"), START, END)[0]

@@ -6,6 +6,8 @@ import csv
 import math
 import posixpath
 import re
+import threading
+from datetime import datetime, timedelta
 from io import BytesIO
 from dataclasses import dataclass, field
 from io import StringIO
@@ -32,6 +34,31 @@ from src.sequence_translation import (
 
 
 DEFAULT_IDENTITY_THRESHOLD = 0.90
+_RUN_TIMESTAMP_LOCK = threading.Lock()
+_LAST_RUN_TIMESTAMP: datetime | None = None
+
+
+def _new_run_timestamp() -> str:
+    """Return a second-resolution, process-unique timestamp for result names."""
+    global _LAST_RUN_TIMESTAMP
+    current = datetime.now().replace(microsecond=0)
+    with _RUN_TIMESTAMP_LOCK:
+        if _LAST_RUN_TIMESTAMP is not None and current <= _LAST_RUN_TIMESTAMP:
+            current = _LAST_RUN_TIMESTAMP + timedelta(seconds=1)
+        _LAST_RUN_TIMESTAMP = current
+    return current.strftime("%Y%m%d_%H%M%S")
+
+
+def _safe_input_stem(source: str | bytes | Path | TextIO, input_filename: str | None) -> str:
+    if input_filename:
+        filename = Path(input_filename.replace("\\", "/")).name
+    elif isinstance(source, Path):
+        filename = source.name
+    else:
+        filename = "input.fasta"
+    stem = Path(filename).stem
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_-")
+    return safe or "input"
 
 
 @dataclass
@@ -206,7 +233,9 @@ def _write_analysis_status(
             "record_id", "record_index", "reading_frame", "strand",
             "translation_status", "input_start_motif", "detected_start_motif",
             "start_mismatch_count", "start_match_type", "tag_start_position",
-            "candidate_details", "extraction_status", "similarity_status", "reason",
+            "candidate_details", "translation_failure_reason", "translation_diagnostics",
+            "extraction_status", "extraction_failure_reason", "extraction_diagnostics",
+            "similarity_status", "reason",
         ]
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
@@ -234,7 +263,11 @@ def _write_analysis_status(
                     f"({item.get('mismatch_count')} mismatch; end {item.get('end_position')})"
                     for item in translation.candidate_details
                 ),
+                "translation_failure_reason": "; ".join(translation.failure_reasons),
+                "translation_diagnostics": "; ".join(translation.diagnostics),
                 "extraction_status": extraction.status,
+                "extraction_failure_reason": "; ".join(extraction.failure_reasons),
+                "extraction_diagnostics": "; ".join(extraction.diagnostics),
                 "similarity_status": "included" if included else "excluded",
                 "reason": "; ".join(dict.fromkeys(reasons)),
             })
@@ -263,7 +296,6 @@ def _write_analysis_workbook(
         annotation = annotations_by_index[translation.record_index]
         full_read = _full_read_translation(translation, extraction, end_motif)
         record_id = ids_by_index[translation.record_index]
-        reason = "; ".join(dict.fromkeys([*translation.error_details, *extraction.error_details]))
         rows.append([
             record_id,
             full_read or "",
@@ -276,12 +308,46 @@ def _write_analysis_workbook(
             (annotation.regions or {}).get("CDR3", "") if annotation.status == "success" else "",
             sequence,
         ])
-        status_rows.append(list(annotation.status_row(record_id).values()))
+        status_row = annotation.status_row(record_id)
+        status_row.update({
+            "Expected_start_motif": translation.input_start_motif or extraction.input_start_motif or "",
+            "Detected_start_motif": translation.matched_start_motif or extraction.detected_start_motif or "",
+            "Start_mismatch_count": (
+                translation.start_mismatch_count
+                if translation.start_mismatch_count is not None
+                else extraction.start_mismatch_count if extraction.start_mismatch_count is not None else ""
+            ),
+            "Start_match_type": translation.start_match_type or extraction.start_match_type or "",
+            "Expected_end_motif": end_motif,
+            "Detected_end_motif_position": extraction.tag_start_position or "",
+            "Extraction_candidate_details": "; ".join(
+                f"{item.get('reading_frame')}:{item.get('actual_start_motif')} "
+                f"({item.get('mismatch_count')} mismatch; end {item.get('end_position')})"
+                for item in translation.candidate_details
+            ),
+            "Translation_status": translation.status,
+            "Reading_frame": translation.reading_frame or "",
+            "Strand": translation.strand or "",
+            "Translation_failure_reason": "; ".join(translation.failure_reasons),
+            "Translation_diagnostics": "; ".join(translation.diagnostics),
+            "Extraction_status": extraction.status,
+            "Extraction_failure_reason": "; ".join(extraction.failure_reasons),
+            "Extraction_diagnostics": "; ".join(extraction.diagnostics),
+        })
+        status_rows.append(list(status_row.values()))
 
     status_rows[0] = list(next(iter(annotations_by_index.values())).status_row("ID").keys()) if annotations_by_index else [
         "ID", "Annotation_status", "Numbering_scheme", "Chain_type", "Score", "FR1", "CDR1", "FR2",
-        "CDR2", "FR3", "CDR3", "FR4", "Numbering_result", "Ambiguity", "Failure_reason",
+        "CDR2", "FR3", "CDR3", "FR4", "Numbering_result", "Ambiguity",
+        "IMGT_annotation_failure_reason",
     ]
+    status_rows[0].extend([
+        "Expected_start_motif", "Detected_start_motif", "Start_mismatch_count", "Start_match_type",
+        "Expected_end_motif", "Detected_end_motif_position", "Extraction_candidate_details",
+        "Translation_status", "Reading_frame", "Strand", "Translation_failure_reason",
+        "Translation_diagnostics", "Extraction_status", "Extraction_failure_reason",
+        "Extraction_diagnostics",
+    ])
 
     def column_name(number: int) -> str:
         result = ""
@@ -429,6 +495,8 @@ def analyze_dna_fasta(
     output_dir: str | Path,
     threshold: float = DEFAULT_IDENTITY_THRESHOLD,
     max_start_mismatches: int = DEFAULT_MAX_START_MISMATCHES,
+    *,
+    input_filename: str | None = None,
 ) -> PipelineResult:
     """Translate DNA reads, extract between user motifs, and analyze proteins.
 
@@ -443,6 +511,8 @@ def analyze_dna_fasta(
         raise ValueError("Both amino-acid boundary motifs are required.")
     if not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be a finite identity fraction between 0 and 1.")
+    input_stem = _safe_input_stem(source, input_filename)
+    run_timestamp = _new_run_timestamp()
 
     translations = translate_fasta(
         _source_text(source),
@@ -481,10 +551,10 @@ def analyze_dna_fasta(
     ]
 
     paths: dict[str, Path] = {
-        "translated_fasta": out / "translated_all.fasta",
-        "antibody_fasta": out / "antibody_only.fasta",
-        "analysis_workbook": out / "antibody_analysis.xlsx",
-        "clustering_archive": out / "clustering_results.zip",
+        "translated_fasta": out / f"translated_all_{input_stem}_{run_timestamp}.fasta",
+        "antibody_fasta": out / f"antibody_only_{input_stem}_{run_timestamp}.fasta",
+        "analysis_workbook": out / f"antibody_analysis_{input_stem}_{run_timestamp}.xlsx",
+        "clustering_archive": out / f"clustering_results_{input_stem}_{run_timestamp}.zip",
         "representative_fasta": out / "similarity" / "representative_clones.fasta",
         "processing_report": out / "processing_report.csv",
         "analysis_status": out / "analysis_status.csv",

@@ -41,7 +41,7 @@ class ImgtAnnotationResult:
             **{name: regions.get(name, "") for name in REGION_RANGES},
             "Numbering_result": json.dumps(self.numbering or [], ensure_ascii=True),
             "Ambiguity": self.ambiguity,
-            "Failure_reason": self.error,
+            "IMGT_annotation_failure_reason": self.error,
         }
 
 

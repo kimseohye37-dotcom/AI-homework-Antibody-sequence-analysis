@@ -26,6 +26,14 @@ _IUPAC_DNA = frozenset("ACGTRYSWKMBDHVN")
 _AA_MOTIF = frozenset("ACDEFGHIKLMNPQRSTVWYBXZJUO*")
 DEFAULT_MAX_START_MISMATCHES = 1
 
+START_MOTIF_NOT_FOUND = "Start motif not found"
+END_MOTIF_NOT_FOUND = "End motif not found"
+NO_IN_FRAME_STOP_CODON = "No in-frame stop codon detected"
+PREMATURE_STOP_CODON = "Premature stop codon detected"
+INVALID_NUCLEOTIDE_SEQUENCE = "Invalid nucleotide sequence"
+MULTIPLE_EXTRACTION_CANDIDATES = "Multiple extraction candidates detected"
+NO_VALID_READING_FRAME = "No valid reading frame detected"
+
 
 class FastaInputError(ValueError):
     """Raised when the FASTA file as a whole cannot be parsed."""
@@ -52,6 +60,8 @@ class TranslationResult:
     status: str = "failed"
     warnings: list[str] = field(default_factory=list)
     error_details: list[str] = field(default_factory=list)
+    failure_reasons: list[str] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
     detected_start_pattern: str | None = None
     detected_domain_type: str | None = None
     detected_start_position: int | None = None
@@ -243,6 +253,66 @@ def _automatic_frame_candidates(
     return candidates, ambiguous
 
 
+def _boundary_diagnostic_summary(
+    frame_proteins: dict[str, str],
+    start_motif: str | None,
+    end_motif: str,
+    max_mismatches: int,
+) -> tuple[bool, bool, int, bool, bool, str]:
+    """Summarize observed motif hits without inferring unobserved causes."""
+    start_found = False
+    end_found = False
+    candidate_count = 0
+    multiple_boundaries = False
+    uncertain_boundary = False
+    summaries: list[str] = []
+
+    for frame, protein in frame_proteins.items():
+        if start_motif is None:
+            fr1_hits = find_fr1_candidates(protein)
+            starts = [
+                (item.position - 1, max(map(len, item.patterns)))
+                for item in fr1_hits
+            ]
+            start_uncertain = any(
+                _could_match_with_x(protein.upper(), pattern)
+                for patterns in FR1_START_PATTERNS.values()
+                for pattern in patterns
+            )
+        else:
+            starts = [
+                (position, len(start_motif))
+                for position, _matched, _mismatches in _motif_hits(
+                    protein.upper(), start_motif, max_mismatches
+                )
+            ]
+            start_uncertain = _could_match_with_x(protein.upper(), start_motif)
+
+        ends = _all_occurrences(protein.upper(), end_motif)
+        end_uncertain = _could_match_with_x(protein.upper(), end_motif)
+        start_found = start_found or bool(starts)
+        end_found = end_found or bool(ends)
+        pairs = [
+            (start_position, end_position)
+            for start_position, start_length in starts
+            for end_position in ends
+            if start_position + start_length <= end_position
+        ]
+        candidate_count += len(pairs)
+        if pairs and (len(starts) > 1 or len(ends) > 1):
+            multiple_boundaries = True
+        if (start_uncertain and ends) or (end_uncertain and starts):
+            uncertain_boundary = True
+        summaries.append(
+            f"{frame}: start_hits={len(starts)}, end_hits={len(ends)}, "
+            f"ordered_candidates={len(pairs)}"
+        )
+
+    multiple_boundaries = multiple_boundaries or candidate_count > 1
+    summary = "Frame scan: " + ("; ".join(summaries) if summaries else "no translated frames")
+    return start_found, end_found, candidate_count, multiple_boundaries, uncertain_boundary, summary
+
+
 def _process_record(
     record,
     index: int,
@@ -254,6 +324,7 @@ def _process_record(
     dna = str(record.seq).upper()
     if not dna:
         result.error_details.append("DNA sequence is empty.")
+        result.failure_reasons.append(INVALID_NUCLEOTIDE_SEQUENCE)
         return result
 
     invalid = sorted(set(dna) - _IUPAC_DNA)
@@ -261,11 +332,14 @@ def _process_record(
         result.error_details.append(
             f"DNA sequence contains invalid character(s): {''.join(invalid)}."
         )
+        result.failure_reasons.append(INVALID_NUCLEOTIDE_SEQUENCE)
         return result
 
     has_ambiguous = any(base not in "ACGT" for base in dna)
     if has_ambiguous:
         result.warnings.append("Sequence contains ambiguous IUPAC DNA bases; ambiguous codons may translate as X.")
+
+    frame_proteins: dict[str, str] = {}
 
     def inspect_strand(
         strand: str, max_mismatches: int = 0
@@ -279,6 +353,7 @@ def _process_record(
             protein, frame_number = _translate_frame(dna, offset, strand)
             frame = f"{frame_number:+d}"
             proteins[frame] = protein
+            frame_proteins[frame] = protein
             oriented_length = len(dna) - offset
             trailing = oriented_length % 3
             if trailing:
@@ -317,6 +392,39 @@ def _process_record(
                         candidates.append(candidate)
         return candidates, multiplicity, proteins, start_hit_frames, end_hit_frames
 
+    def classify_unselected_frame(additional_detail: str | None = None) -> None:
+        (
+            start_found,
+            end_found,
+            ordered_candidates,
+            multiple_boundaries,
+            uncertain_boundary,
+            summary,
+        ) = _boundary_diagnostic_summary(
+            frame_proteins, start_motif, end_motif, max_start_mismatches
+        )
+        if not start_found and not uncertain_boundary:
+            result.failure_reasons.append(START_MOTIF_NOT_FOUND)
+        if not end_found and not uncertain_boundary:
+            result.failure_reasons.append(END_MOTIF_NOT_FOUND)
+        if multiple_boundaries:
+            result.failure_reasons.append(MULTIPLE_EXTRACTION_CANDIDATES)
+        if (
+            (start_found and end_found and ordered_candidates == 0)
+            or uncertain_boundary
+        ):
+            result.failure_reasons.append(NO_VALID_READING_FRAME)
+        if not result.failure_reasons:
+            result.failure_reasons.append(NO_VALID_READING_FRAME)
+        result.failure_reasons[:] = list(dict.fromkeys(result.failure_reasons))
+        result.diagnostics.append(summary)
+        if uncertain_boundary:
+            result.diagnostics.append(
+                "Ambiguous translated residue(s) could match a boundary motif; no frame was selected."
+            )
+        if additional_detail:
+            result.diagnostics.append(additional_detail)
+
     selected: _Candidate | None = None
     if start_motif is not None:
         result.input_start_motif = start_motif
@@ -336,6 +444,7 @@ def _process_record(
                 for candidate in candidates
             ]
             result.error_details.append(reason)
+            classify_unselected_frame(reason)
 
         tiers = list(dict.fromkeys((0, max_start_mismatches)))
         for mismatch_limit in tiers:
@@ -393,6 +502,7 @@ def _process_record(
             result.error_details.append(
                 f"No valid motif-delimited candidate was found within {max_start_mismatches} start-motif mismatch(es)."
             )
+            classify_unselected_frame()
             return result
         result.matched_start_motif = selected.matched_start_motif
         result.start_mismatch_count = selected.mismatch_count
@@ -415,6 +525,7 @@ def _process_record(
             result.detection_status = "ambiguous"
             result.validation_status = "needs_user_confirmation"
             result.error_details.append("Multiple valid candidates were found in forward reading frames.")
+            classify_unselected_frame(result.error_details[-1])
             return result
         if forward_ambiguous:
             result.status = "ambiguous"
@@ -425,6 +536,7 @@ def _process_record(
                 default=0,
             )
             result.error_details.append("An ambiguous FR1 pattern match was found in forward reading frames.")
+            classify_unselected_frame(result.error_details[-1])
             return result
         if len(forward) == 1:
             selected = forward[0]
@@ -436,6 +548,7 @@ def _process_record(
                 result.validation_status = "needs_user_confirmation"
                 result.candidate_count = len(reverse)
                 result.error_details.append("Multiple or ambiguous FR1 candidates were found in reverse-complement frames.")
+                classify_unselected_frame(result.error_details[-1])
                 return result
             if len(reverse) == 1:
                 selected = reverse[0]
@@ -443,6 +556,7 @@ def _process_record(
                 result.detection_status = "not_found"
                 result.validation_status = "not_evaluated"
                 result.error_details.append("No valid motif-delimited translation candidate was found.")
+                classify_unselected_frame(result.error_details[-1])
                 return result
 
     first_stop = selected.sequence.find("*")
@@ -456,9 +570,18 @@ def _process_record(
     result.reading_frame = selected.frame
     result.strand = selected.strand
     extracted_region = selected.sequence[selected.start : selected.end]
-    if first_stop >= 0 and first_stop < selected.end:
+    if "*" in extracted_region:
+        stop_position = selected.start + extracted_region.index("*")
         result.warnings.append(
-            f"Stop codon at translated position {first_stop + 1} occurs before the tag motif; possible internal stop."
+            f"Premature stop codon at translated position {stop_position + 1} occurs inside the antibody region."
+        )
+        result.diagnostics.append(
+            f"{PREMATURE_STOP_CODON} at translated position {stop_position + 1} in reading frame {selected.frame}."
+        )
+    stop_after_end = selected.sequence.find("*", selected.end + len(end_motif))
+    if stop_after_end < 0:
+        result.diagnostics.append(
+            f"{NO_IN_FRAME_STOP_CODON} downstream of the end motif in selected reading frame {selected.frame}."
         )
 
     if start_motif is None:
@@ -480,6 +603,7 @@ def _process_record(
         if warning.startswith("Sequence contains ambiguous")
         or warning.startswith(f"Frame {selected.frame} ")
         or warning.startswith("Stop codon")
+        or warning.startswith("Premature stop codon")
     ]
     result.status = "success"
     return result
